@@ -44,7 +44,7 @@ gh workflow run build-iso.yml      -R bhouse-nexthop/cks-images -f kubernetes_ve
 gh workflow run build-template.yml -R bhouse-nexthop/cks-images -f kubernetes_version=1.34.7
 ```
 
-The ISO build takes a few minutes; the template build about 25-40 minutes on a hosted runner with KVM (it falls
+The ISO build takes about 3 minutes; the template build about 20 minutes on a hosted runner with KVM (it falls
 back to much slower TCG emulation, with a warning, when `/dev/kvm` is missing). Set `publish` to false for a
 build without a release.
 
