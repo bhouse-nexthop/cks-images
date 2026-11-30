@@ -28,12 +28,11 @@ if [ -n "$CCM_MANIFEST_URL" ]; then
   # Pinned only: a full commit SHA as a path segment, or a GitHub release asset. No query or fragment.
   [[ $CCM_MANIFEST_URL =~ ^https://[A-Za-z0-9._/-]+$ && $CCM_MANIFEST_URL != *..* ]] ||
     die "CCM_MANIFEST_URL must be a plain https URL"
-  [[ $CCM_MANIFEST_URL =~ /[0-9a-f]{40}/ || $CCM_MANIFEST_URL =~ ^https://github\.com/[^/]+/[^/]+/releases/download/ ]] ||
-    die "CCM_MANIFEST_URL must name a full commit SHA or a GitHub release asset, not a branch"
-  [ -z "$CCM_MANIFEST_SHA256" ] || [[ $CCM_MANIFEST_SHA256 =~ ^[0-9a-f]{64}$ ]] || die "CCM_MANIFEST_SHA256 is not a sha256"
-  # A release asset can be replaced under the same URL: only its sha256 pins it.
-  [[ $CCM_MANIFEST_URL =~ /[0-9a-f]{40}/ || -n $CCM_MANIFEST_SHA256 ]] ||
-    die "CCM_MANIFEST_SHA256 is required for a release asset URL"
+  [[ $CCM_MANIFEST_URL =~ ^https://raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{40}/ ||
+     $CCM_MANIFEST_URL =~ ^https://github\.com/[^/]+/[^/]+/releases/download/ ]] ||
+    die "CCM_MANIFEST_URL must be a raw.githubusercontent.com URL at a full commit SHA or a GitHub release asset"
+  # A 40-hex branch name or a replaced release asset would pass the URL check: the sha256 is the real pin.
+  [[ $CCM_MANIFEST_SHA256 =~ ^[0-9a-f]{64}$ ]] || die "CCM_MANIFEST_SHA256 (64 hex) is required with CCM_MANIFEST_URL"
 elif [ -n "$CCM_MANIFEST_SHA256" ]; then
   die "CCM_MANIFEST_SHA256 is set without CCM_MANIFEST_URL"
 fi
@@ -53,7 +52,7 @@ ccm_manifest_sha256=""
 if [ -n "$CCM_MANIFEST_URL" ]; then
   curl -fsSL --retry 3 "$CCM_MANIFEST_URL" -o "$work/ccm-manifest.yaml"
   ccm_manifest_sha256=$(sha256sum "$work/ccm-manifest.yaml" | cut -d' ' -f1)
-  [ -z "$CCM_MANIFEST_SHA256" ] || [ "$ccm_manifest_sha256" = "$CCM_MANIFEST_SHA256" ] ||
+  [ "$ccm_manifest_sha256" = "$CCM_MANIFEST_SHA256" ] ||
     die "CCM manifest sha256 $ccm_manifest_sha256, expected $CCM_MANIFEST_SHA256"
   echo "CCM manifest override: $CCM_MANIFEST_URL (sha256 $ccm_manifest_sha256)"
   b="$work/create-kubernetes-binaries-iso.sh"

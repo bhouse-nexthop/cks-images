@@ -26,7 +26,7 @@ on:
         description: CCM deployment.yaml URL pinned to a commit SHA or release asset (empty = the ccm_version release's)
         required: false
       ccm_manifest_sha256:
-        description: Expected sha256 of ccm_manifest_url (optional; checked when set)
+        description: sha256 of ccm_manifest_url (required with it)
         required: false
       autoscaler_version:
         description: cluster-autoscaler version (empty = newest for the minor)

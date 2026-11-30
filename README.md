@@ -50,7 +50,7 @@ gh workflow run build-template.yml -R bhouse-nexthop/cks-images -f kubernetes_ve
 The builder takes the CloudStack CCM manifest (`deployment.yaml`) from the release tag of
 `apache/cloudstack-kubernetes-provider` given by `ccm_version`. To ship a manifest change before the provider
 releases it, set `ccm_manifest_url` (environment `CCM_MANIFEST_URL`) to the file at a fixed commit or to a
-release asset, with `ccm_manifest_sha256` (optional for a commit URL, required for a release asset):
+release asset, together with its `ccm_manifest_sha256` (required):
 
 ```bash
 gh workflow run build-iso.yml -R bhouse-nexthop/cks-images -f kubernetes_version=1.34.7 \
@@ -58,10 +58,11 @@ gh workflow run build-iso.yml -R bhouse-nexthop/cks-images -f kubernetes_version
   -f ccm_manifest_sha256=<sha256 of that file>
 ```
 
-* The URL must contain a full 40-character commit SHA as a path segment, or be a GitHub release asset
-  (`https://github.com/<owner>/<repo>/releases/download/...`, which can be replaced, so its sha256 is required); a
-  branch or tag name in a raw URL is refused, so the build cannot change under the same inputs.
-* The file is downloaded once, its sha256 checked when given, and the pinned builder is edited to copy it in
+* The URL must be `https://raw.githubusercontent.com/<owner>/<repo>/<40-hex commit>/...` or a GitHub release asset
+  (`https://github.com/<owner>/<repo>/releases/download/...`); a branch or tag name is refused. Because a branch
+  can be named like a commit and a release asset can be replaced, the sha256 is what pins the file: the build
+  stops when it does not match, so it cannot change under the same inputs.
+* The file is downloaded once, its sha256 checked, and the pinned builder is edited to copy it in
   place of its own download (the build stops if the builder's lines are not found exactly once). The builder
   still sets the container image to `apache/cloudstack-kubernetes-provider:<ccm_version>`, so the manifest must
   run with that image.
