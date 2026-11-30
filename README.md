@@ -29,6 +29,7 @@ or, locally, by an environment variable.
 | CNI plugins / crictl | 1.9.1 / `<kubernetes minor>.0` |
 | Calico / dashboard | v3.30.7 / v2.7.0 |
 | CloudStack CCM / autoscaler | v1.3.0 / newest release for the Kubernetes minor |
+| CloudStack CCM manifest | `deployment.yaml` at the CCM release tag (override below) |
 | image-builder | v0.1.55, commit `7ffb9b7f1f26cd66891874463cc9411e3633325f`, target `qemu-ubuntu-2404-cloudimg` |
 | containerd / runc | 2.3.2 / 1.4.3 |
 | Extra packages | `qemu-guest-agent` (the CloudStack KVM agent waits for it on every CKS node start) |
@@ -43,6 +44,31 @@ From the command line:
 gh workflow run build-iso.yml      -R bhouse-nexthop/cks-images -f kubernetes_version=1.34.7
 gh workflow run build-template.yml -R bhouse-nexthop/cks-images -f kubernetes_version=1.34.7
 ```
+
+### CCM manifest override
+
+The builder takes the CloudStack CCM manifest (`deployment.yaml`) from the release tag of
+`apache/cloudstack-kubernetes-provider` given by `ccm_version`. To ship a manifest change before the provider
+releases it, set `ccm_manifest_url` (environment `CCM_MANIFEST_URL`) to the file at a fixed commit or to a
+release asset, with `ccm_manifest_sha256` (optional for a commit URL, required for a release asset):
+
+```bash
+gh workflow run build-iso.yml -R bhouse-nexthop/cks-images -f kubernetes_version=1.34.7 \
+  -f ccm_manifest_url=https://raw.githubusercontent.com/<owner>/cloudstack-kubernetes-provider/<40-hex commit>/deployment.yaml \
+  -f ccm_manifest_sha256=<sha256 of that file>
+```
+
+* The URL must contain a full 40-character commit SHA as a path segment, or be a GitHub release asset
+  (`https://github.com/<owner>/<repo>/releases/download/...`, which can be replaced, so its sha256 is required); a
+  branch or tag name in a raw URL is refused, so the build cannot change under the same inputs.
+* The file is downloaded once, its sha256 checked when given, and the pinned builder is edited to copy it in
+  place of its own download (the build stops if the builder's lines are not found exactly once). The builder
+  still sets the container image to `apache/cloudstack-kubernetes-provider:<ccm_version>`, so the manifest must
+  run with that image.
+* The ISO's manifest records the override (`CCM_MANIFEST_OVERRIDE_URL`, `CCM_MANIFEST_OVERRIDE_SHA256`, also in
+  the release notes), and the ISO's own `versions.txt` has it as `CCM_MANIFEST_URL`.
+
+Left empty, the build is unchanged.
 
 The ISO build takes about 3 minutes; the template build about 20 minutes on a hosted runner with KVM (it falls
 back to much slower TCG emulation, with a warning, when `/dev/kvm` is missing). Set `publish` to false for a

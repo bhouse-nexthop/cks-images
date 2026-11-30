@@ -22,6 +22,12 @@ on:
       ccm_version:
         description: cloudstack-kubernetes-provider version (empty = pinned default)
         required: false
+      ccm_manifest_url:
+        description: CCM deployment.yaml URL pinned to a commit SHA or release asset (empty = the ccm_version release's)
+        required: false
+      ccm_manifest_sha256:
+        description: Expected sha256 of ccm_manifest_url (optional; checked when set)
+        required: false
       autoscaler_version:
         description: cluster-autoscaler version (empty = newest for the minor)
         required: false
@@ -52,6 +58,8 @@ jobs:
       CRICTL_VERSION: ${{ inputs.crictl_version }}
       CALICO_VERSION: ${{ inputs.calico_version }}
       CCM_VERSION: ${{ inputs.ccm_version }}
+      CCM_MANIFEST_URL: ${{ inputs.ccm_manifest_url }}
+      CCM_MANIFEST_SHA256: ${{ inputs.ccm_manifest_sha256 }}
       AUTOSCALER_VERSION: ${{ inputs.autoscaler_version }}
       ETCD_VERSION: ${{ inputs.etcd_version }}
     steps:
@@ -87,6 +95,7 @@ jobs:
             echo "sha256: \`$(cut -d' ' -f1 "$iso.sha256")\`"
             echo
             echo '```'
+            grep '^CCM_MANIFEST_OVERRIDE_' "$iso.manifest.txt" || true
             sed -n '/^## versions.txt/,/^$/p' "$iso.manifest.txt" | grep -v '^IMAGE='
             echo '```'
           } > notes.md
