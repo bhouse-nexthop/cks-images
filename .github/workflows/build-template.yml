@@ -3,6 +3,7 @@
 # cks-template-v<version>-<run id>-<attempt>. Manual only. Inputs left empty take the pinned defaults in
 # scripts/defaults.env.
 name: Build node template
+run-name: Build node template ${{ inputs.kubernetes_version }} ${{ inputs.request_id }}
 
 on:
   workflow_dispatch:
@@ -25,6 +26,9 @@ on:
         required: false
       template_target:
         description: image-builder QEMU target without build- (empty = pinned default)
+        required: false
+      request_id:
+        description: Free text shown in the run name, so a caller can find the run it dispatched (optional)
         required: false
       publish:
         description: Publish a prerelease with the outputs

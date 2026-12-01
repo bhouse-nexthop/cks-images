@@ -2,6 +2,7 @@
 # contents manifest and its sha256 as assets of a prerelease tagged cks-iso-v<version>-<run id>-<attempt>.
 # Manual only. Inputs left empty take the pinned defaults in scripts/defaults.env.
 name: Build binaries ISO
+run-name: Build binaries ISO ${{ inputs.kubernetes_version }} ${{ inputs.request_id }}
 
 on:
   workflow_dispatch:
@@ -33,6 +34,9 @@ on:
         required: false
       etcd_version:
         description: etcd version for external etcd nodes (empty = none)
+        required: false
+      request_id:
+        description: Free text shown in the run name, so a caller can find the run it dispatched (optional)
         required: false
       publish:
         description: Publish a prerelease with the outputs

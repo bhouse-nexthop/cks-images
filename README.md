@@ -31,7 +31,7 @@ or, locally, by an environment variable.
 | CloudStack CCM / autoscaler | v1.3.0 / newest release for the Kubernetes minor |
 | CloudStack CCM manifest | `deployment.yaml` at the CCM release tag (override below) |
 | image-builder | v0.1.55, commit `7ffb9b7f1f26cd66891874463cc9411e3633325f`, target `qemu-ubuntu-2404-cloudimg` |
-| containerd / runc | 2.3.2 / 1.4.3 |
+| containerd / runc | 2.4.2 / 1.5.3 |
 | Extra packages | `qemu-guest-agent` (the CloudStack KVM agent waits for it on every CKS node start) |
 | `actions/checkout` | by commit SHA (v5.0.1) |
 
@@ -44,6 +44,9 @@ From the command line:
 gh workflow run build-iso.yml      -R bhouse-nexthop/cks-images -f kubernetes_version=1.34.7
 gh workflow run build-template.yml -R bhouse-nexthop/cks-images -f kubernetes_version=1.34.7
 ```
+
+The optional `request_id` input only goes into the run name (`Build binaries ISO <version> <request_id>`), so a
+script that dispatches several runs at once can tell which run is its own.
 
 ### CCM manifest override
 
