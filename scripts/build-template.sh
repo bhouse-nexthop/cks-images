@@ -44,6 +44,19 @@ git -C "$ib" checkout -q FETCH_HEAD
 capi="$ib/images/capi"
 [ -f "$capi/packer/qemu/${TEMPLATE_TARGET}.json" ] || die "no image-builder target $TEMPLATE_TARGET at $IMAGE_BUILDER_REF"
 
+# The pinned image-builder pre-pulls the kubeadm images with a kubeadm.k8s.io/v1beta3 config, which kubeadm 1.36
+# dropped. Use v1beta4 (kubeadm 1.31 and later), as image-builder main does since db2e0f4101 (2026-08-28, in no
+# release yet). The build stops if the file does not have exactly the two expected lines.
+kubeadm_cfg="$capi/ansible/roles/kubernetes/templates/etc/kubeadm.yml"
+if (( ${minor#1.} >= 31 )); then
+  n=$(grep -c '^apiVersion: kubeadm.k8s.io/v1beta3$' "$kubeadm_cfg" || true)
+  [ "$n" -eq 2 ] || die "expected 2 kubeadm.k8s.io/v1beta3 lines in $kubeadm_cfg, found $n"
+  sed -i 's#^apiVersion: kubeadm.k8s.io/v1beta3$#apiVersion: kubeadm.k8s.io/v1beta4#' "$kubeadm_cfg"
+  [ "$(grep -c '^apiVersion: kubeadm.k8s.io/v1beta4$' "$kubeadm_cfg")" -eq 2 ] || die "kubeadm.yml patch to v1beta4 failed"
+  echo "image-builder kubeadm.yml: kubeadm.k8s.io/v1beta3 -> v1beta4"
+  ib_patch="ansible/roles/kubernetes/templates/etc/kubeadm.yml kubeadm.k8s.io/v1beta3 -> v1beta4"
+fi
+
 vars="$work/cks-vars.json"
 jq -n --arg k "$k8s" --arg minor "$minor" --arg crictl "${CRICTL_VERSION#v}" \
   --arg containerd "${CONTAINERD_VERSION#v}" --arg runc "${RUNC_VERSION#v}" \
@@ -81,6 +94,7 @@ manifest="$img.manifest.txt"
   echo "# $(basename "$img")"
   echo "IMAGE_BUILDER=${IMAGE_BUILDER_REPO%.git}/tree/${IMAGE_BUILDER_REF}"
   echo "IMAGE_BUILDER_TARGET=build-${TEMPLATE_TARGET}"
+  [ -z "${ib_patch:-}" ] || echo "IMAGE_BUILDER_PATCH=${ib_patch}"
   echo "BASE_IMAGE_URL=${base_url}"
   echo "BASE_IMAGE_SHA256=${base_sha:-unknown} (from ${base_sums} after the build)"
   echo "ACCELERATOR=${ACCELERATOR}"
