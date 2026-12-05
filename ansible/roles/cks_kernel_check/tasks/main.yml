@@ -58,8 +58,9 @@
     set -o pipefail
     echo "boot=$(cd /boot && ls -1 vmlinuz-* | paste -sd' ' -)"
     echo "modules=$(cd /lib/modules && ls -1 | paste -sd' ' -)"
-    # The default entry (GRUB_DEFAULT=0 in the cloud image) is the first linux line of grub.cfg.
-    echo "grub=$(grep -m1 -E '^\s*linux\s' /boot/grub/grub.cfg | awk '{print $2}')"
+    # The default entry (GRUB_DEFAULT=0 in the cloud image) is the first linux line of grub.cfg. The cloud image
+    # has /boot on its own partition, so the path there is /vmlinuz-...: compare the file name only.
+    echo "grub=$(grep -m1 -E '^\s*linux\s' /boot/grub/grub.cfg | awk '{n = split($2, a, "/"); print a[n]}')"
     echo "grub_default=$(. /etc/default/grub; for f in /etc/default/grub.d/*.cfg; do [ -f "$f" ] && . "$f"; done; echo "${GRUB_DEFAULT:-0}")"
   args:
     executable: /bin/bash
@@ -71,7 +72,7 @@
     that:
       - "'boot=vmlinuz-' + cks_kernel_release in cks_kernel_boot.stdout_lines"
       - "'modules=' + cks_kernel_release in cks_kernel_boot.stdout_lines"
-      - "'grub=/boot/vmlinuz-' + cks_kernel_release in cks_kernel_boot.stdout_lines"
+      - "'grub=vmlinuz-' + cks_kernel_release in cks_kernel_boot.stdout_lines"
       - "'grub_default=0' in cks_kernel_boot.stdout_lines"
     fail_msg: "{{ cks_kernel_boot.stdout_lines }}"
     success_msg: "{{ cks_kernel_boot.stdout_lines }}"
