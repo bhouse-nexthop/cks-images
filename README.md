@@ -32,6 +32,7 @@ or, locally, by an environment variable.
 | CloudStack CCM manifest | `deployment.yaml` at the CCM release tag (override below) |
 | image-builder | v0.1.55, commit `7ffb9b7f1f26cd66891874463cc9411e3633325f`, target `qemu-ubuntu-2404-cloudimg` |
 | containerd / runc | 2.3.7 (LTS) / 1.5.3 |
+| Node kernel | `linux-virtual-hwe-24.04`, must boot the 7.0 series; every other kernel removed ([`ansible/roles/`](ansible/roles)); `none` keeps the cloud image's GA kernel |
 | Extra packages | `qemu-guest-agent` (the CloudStack KVM agent waits for it on every CKS node start) |
 | `actions/checkout` | by commit SHA (v5.0.1) |
 

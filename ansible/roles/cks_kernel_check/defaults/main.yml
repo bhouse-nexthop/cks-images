@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+---
+cks_kernel_modules:
+  - rbd
+  - nbd
+  - ceph
+  - vxlan
+  - ipip
+  - overlay
+  - br_netfilter
+  - nf_conntrack
+  - ip_set
+  - xt_set
+  - ip_tables
+  - iptable_nat
+  - ip6_tables
+  - nf_tables
+  - wireguard

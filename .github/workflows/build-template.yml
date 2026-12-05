@@ -24,6 +24,12 @@ on:
       extra_debs:
         description: Extra Ubuntu packages, space separated (empty = pinned default)
         required: false
+      kernel_package:
+        description: Node kernel meta package, or none for the cloud image's kernel (empty = pinned default)
+        required: false
+      kernel_series:
+        description: Kernel series the node must boot, e.g. 7.0 (empty = pinned default)
+        required: false
       template_target:
         description: image-builder QEMU target without build- (empty = pinned default)
         required: false
@@ -55,6 +61,8 @@ jobs:
       CRICTL_VERSION: ${{ inputs.crictl_version }}
       TEMPLATE_TARGET: ${{ inputs.template_target }}
       EXTRA_DEBS: ${{ inputs.extra_debs }}
+      KERNEL_PACKAGE: ${{ inputs.kernel_package }}
+      KERNEL_SERIES: ${{ inputs.kernel_series }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Runs as an image-builder firstboot_custom_roles_post role (scripts/build-template.sh copies it into
+# images/capi/ansible/roles): after image-builder's dist-upgrade, install the node kernel meta package
+# (cks_kernel_package, e.g. linux-virtual-hwe-24.04) and its tools metas. image-builder reboots right after
+# firstboot, so node.yml runs on the new kernel; cks_kernel_check then removes the cloud image's kernel.
+---
+- name: Check the kernel variables
+  ansible.builtin.assert:
+    that:
+      - cks_kernel_package is defined
+      - cks_kernel_package is match('^linux-[a-z]+-hwe-[0-9]+[.][0-9]+$')
+    fail_msg: "cks_kernel_package must be a linux-<flavour>-hwe-<release> meta package"
+
+- name: Install the node kernel and its tools
+  ansible.builtin.apt:
+    force_apt_get: true
+    update_cache: true
+    install_recommends: false
+    name:
+      - "{{ cks_kernel_package }}"
+      # image-builder installs linux-tools-virtual and linux-cloud-tools-virtual (its goss checks expect them);
+      # add the tools that match the new kernel, which perf and the hv tools look up by uname -r.
+      - "{{ cks_kernel_package | regex_replace('^linux-', 'linux-tools-') }}"
+      - "{{ cks_kernel_package | regex_replace('^linux-', 'linux-cloud-tools-') }}"
+    state: present
+  register: cks_kernel_apt
+  until: cks_kernel_apt is not failed
+  retries: 5
+  delay: 10

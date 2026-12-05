@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: Apache-2.0
+# Runs as an image-builder node_custom_roles_pre role, after the reboot that follows cks_kernel_install, and again
+# as a node_custom_roles_post_sysprep role (then nothing is left to remove and only the checks run). Fails the
+# build unless the running kernel is of the series cks_kernel_series (e.g. 7.0). Removes every other kernel
+# (image, modules, headers and their metas, e.g. the cloud image's GA 6.8), then checks that /boot and
+# /lib/modules hold only the running kernel, that GRUB's default entry boots it, and that the modules the nodes
+# need load. Writes a report to cks_kernel_report on the build host when it is set.
+---
+- name: Read the running kernel
+  ansible.builtin.command: uname -r
+  changed_when: false
+  register: cks_kernel_uname
+
+- name: Set the running kernel facts
+  ansible.builtin.set_fact:
+    cks_kernel_release: "{{ cks_kernel_uname.stdout }}"
+    # 7.0.0-44-generic -> 7.0.0-44: every package of this kernel has it in its name.
+    cks_kernel_abi: "{{ cks_kernel_uname.stdout | regex_search('^[0-9]+[.][0-9]+[.][0-9]+-[0-9]+') }}"
+
+- name: The running kernel is of the expected series
+  ansible.builtin.assert:
+    that:
+      - cks_kernel_series is defined
+      - cks_kernel_release is match('^' + (cks_kernel_series | regex_escape) + '[.][0-9]+-[0-9]+-[a-z]+$')
+    fail_msg: "running kernel {{ cks_kernel_release }} is not of series {{ cks_kernel_series | default('(unset)') }}"
+    success_msg: "running kernel {{ cks_kernel_release }} (series {{ cks_kernel_series }})"
+
+- name: List the installed packages of other kernels
+  ansible.builtin.shell: |
+    set -o pipefail
+    dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' 'linux-*' | awk '$1 ~ /^[ih]i/ {print $2}' |
+      grep -E '^linux-((image|headers)-(virtual|generic|kvm)|virtual|generic|kvm|(image|image-unsigned|modules|modules-extra|headers)-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+(-[a-z]+)?)$' |
+      grep -vF -- '-{{ cks_kernel_abi }}' || true
+  args:
+    executable: /bin/bash
+  changed_when: false
+  register: cks_kernel_other
+
+- name: Remove the other kernels
+  ansible.builtin.apt:
+    force_apt_get: true
+    name: "{{ cks_kernel_other.stdout_lines }}"
+    state: absent
+    purge: true
+  when: cks_kernel_other.stdout_lines | length > 0
+  register: cks_kernel_purge
+  until: cks_kernel_purge is not failed
+  retries: 5
+  delay: 10
+
+- name: Regenerate the GRUB menu
+  ansible.builtin.command: update-grub
+  when: cks_kernel_other.stdout_lines | length > 0
+  changed_when: true
+
+- name: Read the kernels in /boot and /lib/modules and GRUB's default entry
+  ansible.builtin.shell: |
+    set -o pipefail
+    echo "boot=$(cd /boot && ls -1 vmlinuz-* | paste -sd' ' -)"
+    echo "modules=$(cd /lib/modules && ls -1 | paste -sd' ' -)"
+    # The default entry (GRUB_DEFAULT=0 in the cloud image) is the first linux line of grub.cfg.
+    echo "grub=$(grep -m1 -E '^\s*linux\s' /boot/grub/grub.cfg | awk '{print $2}')"
+    echo "grub_default=$(. /etc/default/grub; for f in /etc/default/grub.d/*.cfg; do [ -f "$f" ] && . "$f"; done; echo "${GRUB_DEFAULT:-0}")"
+  args:
+    executable: /bin/bash
+  changed_when: false
+  register: cks_kernel_boot
+
+- name: Only the running kernel is installed and GRUB boots it
+  ansible.builtin.assert:
+    that:
+      - "'boot=vmlinuz-' + cks_kernel_release in cks_kernel_boot.stdout_lines"
+      - "'modules=' + cks_kernel_release in cks_kernel_boot.stdout_lines"
+      - "'grub=/boot/vmlinuz-' + cks_kernel_release in cks_kernel_boot.stdout_lines"
+      - "'grub_default=0' in cks_kernel_boot.stdout_lines"
+    fail_msg: "{{ cks_kernel_boot.stdout_lines }}"
+    success_msg: "{{ cks_kernel_boot.stdout_lines }}"
+
+- name: The modules CKS nodes need load (Ceph RBD and NBD, Calico VXLAN/IPIP, netfilter, overlayfs)
+  ansible.builtin.command: "modprobe -v {{ item }}"
+  loop: "{{ cks_kernel_modules }}"
+  changed_when: false
+
+- name: Read the installed kernel package version
+  ansible.builtin.command: dpkg-query -W -f '${Version}' 'linux-image-{{ cks_kernel_release }}'
+  changed_when: false
+  register: cks_kernel_version
+
+- name: Write the kernel report on the build host
+  ansible.builtin.copy:
+    content: |
+      KERNEL_RELEASE={{ cks_kernel_release }}
+      KERNEL_IMAGE_VERSION={{ cks_kernel_version.stdout }}
+      KERNEL_REMOVED={{ cks_kernel_other.stdout_lines | join(' ') }}
+      KERNEL_MODULES_LOADED={{ cks_kernel_modules | join(' ') }}
+    dest: "{{ cks_kernel_report }}"
+    mode: "0644"
+    # The first run (node_custom_roles_pre) writes it; the post-sysprep run, with nothing left to remove, keeps it.
+    force: false
+  delegate_to: localhost
+  become: false
+  when: cks_kernel_report | default('') | length > 0
