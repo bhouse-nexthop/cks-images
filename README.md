@@ -8,7 +8,7 @@ public upstream sources and published as GitHub Releases of this repository.
 | Workflow | Output | How |
 |---|---|---|
 | [Build binaries ISO](.github/workflows/build-iso.yml) | `setup-v<k8s>-calico-x86_64.iso`: the binaries ISO CKS registers with `addKubernetesSupportedVersion` (kubeadm, kubelet, kubectl, CNI plugins, crictl, the control-plane and add-on images, Calico, dashboard, CloudStack CCM, cluster autoscaler) | CloudStack's `scripts/util/create-kubernetes-binaries-iso.sh`, fetched by commit SHA ([`scripts/build-iso.sh`](scripts/build-iso.sh)) |
-| [Build node template](.github/workflows/build-template.yml) | `cks-node-ubuntu-2404-kube-v<k8s>.qcow2`: a KVM template for CKS nodes, with kubeadm/kubelet/kubectl, the kubelet unit, CNI plugins, crictl, containerd 2.x, runc, the kubeadm images pre-pulled and the QEMU guest agent; CloudStack datasource for cloud-init | [kubernetes-sigs/image-builder](https://github.com/kubernetes-sigs/image-builder) QEMU target, `provider=cloudstack` ([`scripts/build-template.sh`](scripts/build-template.sh)) |
+| [Build node template](.github/workflows/build-template.yml) | `cks-node-ubuntu-2404-kube-v<k8s>.qcow2`: a KVM template for CKS nodes, with kubeadm/kubelet/kubectl, the kubelet unit, CNI plugins, crictl, containerd 2.x, runc, the kubeadm images pre-pulled and the QEMU guest agent; cloud-init datasources ConfigDrive, then CloudStack | [kubernetes-sigs/image-builder](https://github.com/kubernetes-sigs/image-builder) QEMU target, `provider=cloudstack` ([`scripts/build-template.sh`](scripts/build-template.sh)) |
 
 A CKS version that supports node templates (CloudStack with apache/cloudstack#14779) checks the node for the
 Kubernetes binaries and skips the install from the ISO when the template already has them; the ISO is still
@@ -33,6 +33,7 @@ or, locally, by an environment variable.
 | image-builder | v0.1.55, commit `7ffb9b7f1f26cd66891874463cc9411e3633325f`, target `qemu-ubuntu-2404-cloudimg` |
 | containerd / runc | 2.3.7 (LTS) / 1.5.3 |
 | Node kernel | `linux-virtual-hwe-24.04`, must boot the 7.0 series; every other kernel removed ([`ansible/roles/`](ansible/roles)); `none` keeps the cloud image's GA kernel |
+| cloud-init datasources | `ConfigDrive,CloudStack`, in that order, so nodes come up on networks whose DHCP, DNS and user data come from a config drive as well as on ones served by the virtual router (image-builder's `provider=cloudstack` sets `CloudStack` only); the build fails unless ds-identify and cloud-init both read exactly this list ([`ansible/roles/`](ansible/roles)) |
 | Extra packages | `qemu-guest-agent` (the CloudStack KVM agent waits for it on every CKS node start) |
 | `actions/checkout` | by commit SHA (v5.0.1) |
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
-# Build a KVM qcow2 CKS node template with kubernetes-sigs/image-builder (QEMU builder, CloudStack
-# datasource) for one Kubernetes patch release, then write <qcow2>.manifest.txt and <qcow2>.sha256.
+# Build a KVM qcow2 CKS node template with kubernetes-sigs/image-builder (QEMU builder, cloud-init datasources
+# CLOUD_INIT_DATASOURCES) for one Kubernetes patch release, then write <qcow2>.manifest.txt and <qcow2>.sha256.
 # The image has kubeadm/kubelet/kubectl, the kubelet unit, CNI plugins, crictl, containerd 2.x, runc
 # and kubeadm's images pre-pulled, which CKS checks before it skips the binaries install from the ISO.
 # Usage: build-template.sh <out-dir> <kubernetes-version, e.g. 1.35.11>
@@ -30,6 +30,7 @@ if [ "$KERNEL_PACKAGE" != none ]; then
   [[ $KERNEL_SERIES =~ ^[0-9]+\.[0-9]+$ ]] || die "KERNEL_SERIES must be <major>.<minor>, e.g. 7.0"
 fi
 [[ $EXTRA_DEBS =~ ^[a-z0-9.+\ -]*$ ]] || die "EXTRA_DEBS must be space-separated package names"
+[[ $CLOUD_INIT_DATASOURCES =~ ^[A-Za-z]+(,[A-Za-z]+)*$ ]] || die "CLOUD_INIT_DATASOURCES must be comma-separated datasource names"
 : "${ACCELERATOR:=kvm}"
 [[ $ACCELERATOR == kvm || $ACCELERATOR == tcg ]] || die "ACCELERATOR must be kvm or tcg"
 : "${BUILD_CPUS:=$(nproc)}"
@@ -61,28 +62,36 @@ if (( ${minor#1.} >= 31 )); then
   ib_patch="ansible/roles/kubernetes/templates/etc/kubeadm.yml kubeadm.k8s.io/v1beta3 -> v1beta4"
 fi
 
-# Node kernel (defaults.env): our roles go next to image-builder's, which the playbooks find by name.
+# Our roles go next to image-builder's, which the playbooks find by name.
+[[ $work =~ ^[A-Za-z0-9/._-]+$ ]] || die "work dir path '$work' must not need quoting (ansible extra vars)"
+# cloud-init datasources (defaults.env): cks_datasource rewrites the providers role's datasource file,
+# cks_datasource_check verifies it after sysprep and writes the report.
+ds_report="$work/cks-datasource-report.txt"
+rm -f "$ds_report"
+cp -r "$here/../ansible/roles/cks_datasource" "$here/../ansible/roles/cks_datasource_check" "$capi/ansible/roles/"
+role_vars=" cks_datasource_list=$CLOUD_INIT_DATASOURCES cks_datasource_report=$ds_report"
+fb_post="" node_pre="" node_post="cks_datasource" post_sysprep="cks_datasource_check"
+# Node kernel (defaults.env).
 kernel_report="$work/cks-kernel-report.txt"
 rm -f "$kernel_report"
-kernel_vars=() kernel_roles=("" "" "")
 if [ "$KERNEL_PACKAGE" != none ]; then
-  [[ $kernel_report =~ ^[A-Za-z0-9/._-]+$ ]] || die "work dir path '$work' must not need quoting (ansible extra vars)"
   cp -r "$here/../ansible/roles/cks_kernel_install" "$here/../ansible/roles/cks_kernel_check" "$capi/ansible/roles/"
-  kernel_vars=(" cks_kernel_package=$KERNEL_PACKAGE cks_kernel_series=$KERNEL_SERIES cks_kernel_report=$kernel_report")
-  kernel_roles=(cks_kernel_install cks_kernel_check cks_kernel_check)
+  role_vars+=" cks_kernel_package=$KERNEL_PACKAGE cks_kernel_series=$KERNEL_SERIES cks_kernel_report=$kernel_report"
+  fb_post=cks_kernel_install node_pre=cks_kernel_check post_sysprep="cks_kernel_check $post_sysprep"
 fi
 
 vars="$work/cks-vars.json"
 jq -n --arg k "$k8s" --arg minor "$minor" --arg crictl "${CRICTL_VERSION#v}" \
   --arg containerd "${CONTAINERD_VERSION#v}" --arg runc "${RUNC_VERSION#v}" \
-  --arg debs "$EXTRA_DEBS" --arg kvars "${kernel_vars[0]:-}" \
-  --arg fb_post "${kernel_roles[0]}" --arg node_pre "${kernel_roles[1]}" --arg post_sysprep "${kernel_roles[2]}" \
+  --arg debs "$EXTRA_DEBS" --arg kvars "$role_vars" \
+  --arg fb_post "$fb_post" --arg node_pre "$node_pre" --arg node_post "$node_post" --arg post_sysprep "$post_sysprep" \
   --arg accel "$ACCELERATOR" --arg cpus "$BUILD_CPUS" --arg mem "$BUILD_MEMORY_MB" '{
     kubernetes_semver: ("v" + $k), kubernetes_series: ("v" + $minor),
     kubernetes_deb_version: ($k + "-1.1"), kubernetes_rpm_version: $k,
     crictl_version: $crictl, containerd_version: $containerd, runc_version: $runc,
     extra_debs: $debs, ansible_user_vars: ("provider=cloudstack" + $kvars),
-    firstboot_custom_roles_post: $fb_post, node_custom_roles_pre: $node_pre, node_custom_roles_post_sysprep: $post_sysprep,
+    firstboot_custom_roles_post: $fb_post, node_custom_roles_pre: $node_pre, node_custom_roles_post: $node_post,
+    node_custom_roles_post_sysprep: $post_sysprep,
     accelerator: $accel, cpus: $cpus, memory: $mem, disk_compression: "true"
   }' > "$vars"
 cat "$vars"
@@ -106,6 +115,12 @@ if [ "$KERNEL_PACKAGE" != none ]; then
   [[ $rel == "$KERNEL_SERIES".* ]] || die "kernel $rel is not of series $KERNEL_SERIES: $(cat "$kernel_report")"
   cat "$kernel_report"
 fi
+# cks_datasource_check wrote it after its checks passed; without it they did not run.
+[ -s "$ds_report" ] || die "no datasource report at $ds_report: the cks_datasource_check role did not run"
+ds_want=$(jq -cn --arg l "$CLOUD_INIT_DATASOURCES" '$l | split(",")')
+ds_got=$(sed -n 's/^CLOUD_INIT_DATASOURCE_LIST=//p' "$ds_report" | jq -c .)
+[ "$ds_got" = "$ds_want" ] || die "cloud-init datasource_list $ds_got, expected $ds_want: $(cat "$ds_report")"
+cat "$ds_report"
 echo "template built in ${build_s}s: $img ($(stat -c %s "$img") bytes)"
 
 base_url=$(jq -r .iso_url "$capi/packer/qemu/${TEMPLATE_TARGET}.json")
@@ -125,6 +140,8 @@ manifest="$img.manifest.txt"
     echo "KERNEL_SERIES=${KERNEL_SERIES}"
     cat "$kernel_report"
   fi
+  echo "CLOUD_INIT_DATASOURCES=${CLOUD_INIT_DATASOURCES}"
+  cat "$ds_report"
   echo "BASE_IMAGE_URL=${base_url}"
   echo "BASE_IMAGE_SHA256=${base_sha:-unknown} (from ${base_sums} after the build)"
   echo "ACCELERATOR=${ACCELERATOR}"

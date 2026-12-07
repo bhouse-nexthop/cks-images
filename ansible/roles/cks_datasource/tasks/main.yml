@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# Runs as an image-builder node_custom_roles_post role (scripts/build-template.sh copies it into
+# images/capi/ansible/roles), after image-builder's providers role. With provider=cloudstack that role writes
+# /etc/cloud/cloud.cfg.d/cloudstack.cfg with datasource_list: ['CloudStack'] only, so cloud-init never reads a
+# config drive: on a network whose DHCP, DNS and user data come from ConfigDrive (no DHCP on the router) the node
+# gets no IPv4 address and no user data. Rewrite the same file with cks_datasource_list (ConfigDrive first, then
+# CloudStack, the order the CloudStack system VM template uses), keeping the provider's CloudStack timeouts.
+# The same file, not a new one, so no file name ordering decides which datasource_list wins.
+# cks_datasource_check verifies the result after sysprep.
+---
+- name: Check the datasource variables
+  ansible.builtin.assert:
+    that:
+      - cks_datasource_list is defined
+      - cks_datasource_list is match('^[A-Za-z]+(,[A-Za-z]+)*$')
+    fail_msg: "cks_datasource_list must be a comma-separated list of cloud-init datasource names"
+
+- name: Read the provider's cloud-init datasource file
+  ansible.builtin.stat:
+    path: /etc/cloud/cloud.cfg.d/cloudstack.cfg
+  register: cks_datasource_provider_file
+
+- name: The providers role wrote the CloudStack datasource file
+  ansible.builtin.assert:
+    that:
+      - cks_datasource_provider_file.stat.exists
+    fail_msg: "/etc/cloud/cloud.cfg.d/cloudstack.cfg is missing: is provider=cloudstack set, or did image-builder move it?"
+
+- name: Set the cloud-init datasources
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/cloudstack.cfg
+    content: |
+      datasource_list: ['{{ cks_datasource_list.split(',') | join("', '") }}']
+      datasource:
+        CloudStack:
+          max_wait: 120
+          timeout: 50
+    owner: root
+    group: root
+    mode: "0644"

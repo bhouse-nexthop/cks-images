@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# Runs as an image-builder node_custom_roles_post_sysprep role, after cks_datasource and sysprep. Fails the build
+# unless both readers of cloud-init's configuration end up with exactly cks_datasource_list:
+# - ds-identify (the systemd generator that picks the datasources at boot; it takes the last datasource_list line
+#   of /etc/cloud/cloud.cfg and cloud.cfg.d/*.cfg), run with a scratch run directory so it changes nothing here.
+#   It prints nothing when cloud-init is disabled, so that fails too.
+# - cloud-init's own merge of /etc/cloud/cloud.cfg and cloud.cfg.d (util.read_conf_with_confd).
+# Also fails if the kernel command line in GRUB carries a datasource override (ds=, ci.ds=, cc:, cloud-init=).
+# Writes a report to cks_datasource_report on the build host when it is set.
+---
+- name: Make a scratch run directory for ds-identify
+  ansible.builtin.tempfile:
+    state: directory
+    suffix: .ds-identify
+  register: cks_datasource_run
+
+- name: Read the datasource list as ds-identify sees it
+  ansible.builtin.shell: |
+    set -o pipefail
+    PATH_RUN={{ cks_datasource_run.path | quote }} DI_LOG=stderr /usr/lib/cloud-init/ds-identify --force 2>&1 >/dev/null |
+      sed -n 's/^DSLIST=//p'
+  args:
+    executable: /bin/bash
+  changed_when: false
+  register: cks_datasource_di
+
+- name: Remove the scratch run directory
+  ansible.builtin.file:
+    path: "{{ cks_datasource_run.path }}"
+    state: absent
+
+- name: Read the datasource list as cloud-init merges it
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import json
+        from cloudinit import util
+        print(json.dumps(util.read_conf_with_confd("/etc/cloud/cloud.cfg").get("datasource_list")))
+  changed_when: false
+  register: cks_datasource_ci
+
+- name: Read datasource overrides on the kernel command line
+  ansible.builtin.shell: |
+    set -o pipefail
+    { grep -hE '^\s*GRUB_CMDLINE_LINUX' /etc/default/grub /etc/default/grub.d/*.cfg 2>/dev/null || true
+      grep -hE '^\s*linux\s' /boot/grub/grub.cfg || true; } |
+      grep -oE '(^|[[:space:]"])(ds|ci\.ds|ci\.datasource|cloud-init)=[^[:space:]"]*|cc:[^[:space:]"]*' || true
+  args:
+    executable: /bin/bash
+  changed_when: false
+  register: cks_datasource_cmdline
+
+- name: Read the cloud-init version
+  ansible.builtin.command: dpkg-query -W -f '${Version}' cloud-init
+  changed_when: false
+  register: cks_datasource_ci_version
+
+- name: The cloud-init datasources are exactly the expected ones
+  ansible.builtin.assert:
+    that:
+      - cks_datasource_di.stdout == cks_datasource_list.split(',') | join(' ')
+      - (cks_datasource_ci.stdout | from_json) == cks_datasource_list.split(',')
+      - cks_datasource_cmdline.stdout == ''
+    fail_msg: >-
+      expected {{ cks_datasource_list.split(',') }};
+      ds-identify DSLIST='{{ cks_datasource_di.stdout }}'; cloud-init datasource_list={{ cks_datasource_ci.stdout }};
+      kernel command line overrides='{{ cks_datasource_cmdline.stdout }}'
+    success_msg: "ds-identify DSLIST='{{ cks_datasource_di.stdout }}', cloud-init datasource_list={{ cks_datasource_ci.stdout }}"
+
+- name: Write the datasource report on the build host
+  ansible.builtin.copy:
+    content: |
+      CLOUD_INIT_VERSION={{ cks_datasource_ci_version.stdout }}
+      CLOUD_INIT_DATASOURCE_LIST={{ cks_datasource_ci.stdout }}
+      DS_IDENTIFY_DSLIST={{ cks_datasource_di.stdout }}
+    dest: "{{ cks_datasource_report }}"
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+  when: cks_datasource_report | default('') | length > 0
