@@ -3,7 +3,11 @@
 # unless both readers of cloud-init's configuration end up with exactly cks_datasource_list:
 # - ds-identify (the systemd generator that picks the datasources at boot; it takes the last datasource_list line
 #   of /etc/cloud/cloud.cfg and cloud.cfg.d/*.cfg), run with a scratch run directory so it changes nothing here.
-#   It prints nothing when cloud-init is disabled, so that fails too.
+#   It prints nothing when cloud-init is disabled, so that fails too. With more than one datasource it searches, and
+#   the build VM (QEMU "Standard PC", seed label cidata) matches neither, so it would disable cloud-init (exit 1).
+#   It is run with a scratch DMI directory whose product name is CloudStack KVM's ("CloudStack KVM Hypervisor"):
+#   that is the decision a node on a network without a config drive makes, and it must be exit 0 with CloudStack
+#   found.
 # - cloud-init's own merge of /etc/cloud/cloud.cfg and cloud.cfg.d (util.read_conf_with_confd).
 # Also fails if the kernel command line in GRUB carries a datasource override (ds=, ci.ds=, cc:, cloud-init=).
 # Writes a report to cks_datasource_report on the build host when it is set.
@@ -14,15 +18,29 @@
     suffix: .ds-identify
   register: cks_datasource_run
 
-- name: Read the datasource list as ds-identify sees it
+- name: Run ds-identify as on a CloudStack KVM node without a config drive
   ansible.builtin.shell: |
     set -o pipefail
-    PATH_RUN={{ cks_datasource_run.path | quote }} DI_LOG=stderr /usr/lib/cloud-init/ds-identify --force 2>&1 >/dev/null |
-      sed -n 's/^DSLIST=//p'
+    d={{ cks_datasource_run.path | quote }}
+    mkdir -p "$d/dmi" "$d/run"
+    echo 'CloudStack KVM Hypervisor' > "$d/dmi/product_name"
+    echo 'Apache Software Foundation' > "$d/dmi/sys_vendor"
+    rc=0
+    PATH_SYS_CLASS_DMI_ID="$d/dmi" PATH_RUN="$d/run" DI_LOG="$d/ds-identify.log" \
+      /usr/lib/cloud-init/ds-identify --force || rc=$?
+    echo "rc=$rc"
+    echo "dslist=$(sed -n 's/^DSLIST=//p' "$d/ds-identify.log" 2>/dev/null)"
+    echo "result=$(grep -m1 '^datasource_list:' "$d/run/cloud-init/cloud.cfg" 2>/dev/null)"
   args:
     executable: /bin/bash
   changed_when: false
-  register: cks_datasource_di
+  register: cks_datasource_di_out
+
+- name: Set the ds-identify facts
+  ansible.builtin.set_fact:
+    cks_datasource_di_rc: "{{ cks_datasource_di_out.stdout_lines | select('match', '^rc=') | first | regex_replace('^rc=', '') }}"
+    cks_datasource_di: "{{ cks_datasource_di_out.stdout_lines | select('match', '^dslist=') | first | regex_replace('^dslist=', '') }}"
+    cks_datasource_di_result: "{{ cks_datasource_di_out.stdout_lines | select('match', '^result=') | first | regex_replace('^result=', '') }}"
 
 - name: Remove the scratch run directory
   ansible.builtin.file:
@@ -60,21 +78,25 @@
 - name: The cloud-init datasources are exactly the expected ones
   ansible.builtin.assert:
     that:
-      - cks_datasource_di.stdout == cks_datasource_list.split(',') | join(' ')
+      - cks_datasource_di_rc | string == '0'
+      - cks_datasource_di == cks_datasource_list.split(',') | join(' ')
+      - "cks_datasource_di_result == 'datasource_list: [ CloudStack, None ]'"
       - (cks_datasource_ci.stdout | from_json) == cks_datasource_list.split(',')
       - cks_datasource_cmdline.stdout == ''
     fail_msg: >-
       expected {{ cks_datasource_list.split(',') }};
-      ds-identify DSLIST='{{ cks_datasource_di.stdout }}'; cloud-init datasource_list={{ cks_datasource_ci.stdout }};
+      ds-identify rc={{ cks_datasource_di_rc }} DSLIST='{{ cks_datasource_di }}' result on CloudStack KVM without a config
+      drive '{{ cks_datasource_di_result }}'; cloud-init datasource_list={{ cks_datasource_ci.stdout }};
       kernel command line overrides='{{ cks_datasource_cmdline.stdout }}'
-    success_msg: "ds-identify DSLIST='{{ cks_datasource_di.stdout }}', cloud-init datasource_list={{ cks_datasource_ci.stdout }}"
+    success_msg: "ds-identify DSLIST='{{ cks_datasource_di }}', '{{ cks_datasource_di_result }}'; cloud-init datasource_list={{ cks_datasource_ci.stdout }}"
 
 - name: Write the datasource report on the build host
   ansible.builtin.copy:
     content: |
       CLOUD_INIT_VERSION={{ cks_datasource_ci_version.stdout }}
       CLOUD_INIT_DATASOURCE_LIST={{ cks_datasource_ci.stdout }}
-      DS_IDENTIFY_DSLIST={{ cks_datasource_di.stdout }}
+      DS_IDENTIFY_DSLIST={{ cks_datasource_di }}
+      DS_IDENTIFY_CLOUDSTACK_KVM_NO_CONFIG_DRIVE={{ cks_datasource_di_result }}
     dest: "{{ cks_datasource_report }}"
     mode: "0644"
   delegate_to: localhost

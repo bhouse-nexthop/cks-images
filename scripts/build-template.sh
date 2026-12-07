@@ -118,7 +118,7 @@ fi
 # cks_datasource_check wrote it after its checks passed; without it they did not run.
 [ -s "$ds_report" ] || die "no datasource report at $ds_report: the cks_datasource_check role did not run"
 ds_want=$(jq -cn --arg l "$CLOUD_INIT_DATASOURCES" '$l | split(",")')
-ds_got=$(sed -n 's/^CLOUD_INIT_DATASOURCE_LIST=//p' "$ds_report" | jq -c .)
+ds_got=$(sed -n 's/^CLOUD_INIT_DATASOURCE_LIST=//p' "$ds_report" | jq -c . 2>/dev/null) || ds_got="(not JSON)"
 [ "$ds_got" = "$ds_want" ] || die "cloud-init datasource_list $ds_got, expected $ds_want: $(cat "$ds_report")"
 cat "$ds_report"
 echo "template built in ${build_s}s: $img ($(stat -c %s "$img") bytes)"
